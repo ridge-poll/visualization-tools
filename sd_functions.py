@@ -404,29 +404,52 @@ def save_summary_csv(summary):
 # ============================================================
 
 PLOT_PANEL_SPECS = [
-    ("Trigger_Rate", "Trigger Rate", "% activations w/ SD"),
+    # ("Trigger_Rate", "Trigger Rate", "% activations w/ SD"),
     ("SDs_Per_Activation", "SDs per Activation", "SDs / activation"),
     # ("SDs_Per_Time", "SDs per Accumulated Light Time", "SDs / sec"),
     ("Time_To_First_SD", "Time to First SD", "Time from activation start (s)"),
-    ("AUC_Per_Event", "AUC per Event", "mV\u00b7sec / event"),
+    # ("AUC_Per_Event", "AUC per Event", "mV\u00b7sec / event"),
 ]
 
 
-def plot_metrics(summary, reference, treatments, order, my_palette, recording_offsets, use_wilcoxon, sd_filter):
-    fig, axes = plt.subplots(1, len(PLOT_PANEL_SPECS), figsize=(16, 4))
-    fig.suptitle(
-        f"Light-Activation-Normalized SD Metrics (sd_filter = {sd_filter})",
-        fontsize=14, fontweight="bold"
-    )
+def plot_metrics(
+    summary, reference, treatments, order, my_palette,
+    recording_offsets, use_wilcoxon, sd_filter, separate_figs=False
+):
+    if separate_figs:
+        for value_column, title, ylabel in PLOT_PANEL_SPECS:
+            fig, ax = plt.subplots(figsize=(4, 4))
 
-    for ax, (value_column, title, ylabel) in zip(axes, PLOT_PANEL_SPECS):
-        _plot_panel(
-            ax, summary, value_column, title, ylabel,
-            reference, treatments, order, my_palette,
-            recording_offsets, use_wilcoxon
+            _plot_panel(
+                ax, summary, value_column, title, ylabel,
+                reference, treatments, order, my_palette,
+                recording_offsets, use_wilcoxon
+            )
+
+            fig.suptitle(f"SD filter: {sd_filter}", fontsize=11)
+            fig.tight_layout()
+    else:
+        fig, axes = plt.subplots(
+            1, len(PLOT_PANEL_SPECS),
+            figsize=(4 * len(PLOT_PANEL_SPECS), 4),
+            squeeze=False
+        )
+        fig.suptitle(
+            f"Light-Activation-Normalized SD Metrics (sd_filter = {sd_filter})",
+            fontsize=14, fontweight="bold"
         )
 
-    plt.tight_layout()
+        for ax, (value_column, title, ylabel) in zip(
+            axes.flat, PLOT_PANEL_SPECS
+        ):
+            _plot_panel(
+                ax, summary, value_column, title, ylabel,
+                reference, treatments, order, my_palette,
+                recording_offsets, use_wilcoxon
+            )
+
+        fig.tight_layout()
+
     plt.show()
 
 

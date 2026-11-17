@@ -50,6 +50,11 @@ def parse_args():
                          help="Which SDs feed the metrics: induced, spontaneous, or all.")
     parser.add_argument("--no-plots", action="store_true",
                          help="Print results without opening the matplotlib figures.")
+    parser.add_argument(
+        "--separate-figs",
+        action="store_true",
+        help="Plot each metric in a separate figure."
+    )
     return parser.parse_args()
 
 
@@ -76,8 +81,11 @@ def main():
         save_summary_csv(summary)
 
     if not args.no_plots:
-        plot_metrics(summary, reference, treatments, order, my_palette,
-                     recording_offsets, args.wilcoxon, args.sd_filter)
+        plot_metrics(
+            summary, reference, treatments, order, my_palette,
+            recording_offsets, args.wilcoxon, args.sd_filter,
+            separate_figs=args.separate_figs
+        )
 
 
 if __name__ == "__main__":
