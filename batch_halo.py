@@ -9,6 +9,7 @@ intervals file. Saves all figures and summary sheets into one output folder:
     halo_{species}_output{YYMMDD-HHMM}/
         figs/   {species}_{name}_rate.png, {species}_{name}_timeto.png
         csvs/   {species}_{name}_sheet.csv
+        power/  {species}_{name}_power.png, {species}_{name}_power.csv
 
 Results are held in memory while the analysis runs, then written out only
 if you pick a save location when it finishes (or pass --save_path).
@@ -22,6 +23,7 @@ Usage (no dialogs; --save_path is a PARENT folder, the halo_... folder is auto-n
 """
 
 import argparse
+import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -38,6 +40,16 @@ from sd_functions import (
     SUMMARY_CSV_COLS,
     _plot_panel,
 )
+from power_analysis import (
+    METRICS as POWER_METRICS,
+    analyze_metric,
+    build_display_table,
+    plot_results_table,
+    print_report,
+)
+
+# power_analysis calls plt.show(), which does nothing under the Agg backend.
+warnings.filterwarnings("ignore", message=".*non-interactive.*")
 
 # Long names -> short names used in output filenames. Everything else is kept as is.
 NAME_MAP = {"bumetanide": "bum", "mannitol": "man"}
@@ -57,6 +69,11 @@ def parse_args():
                         help="Seconds after light turns off to still classify an SD as induced.")
     parser.add_argument("--sd-filter", choices=["induced", "spontaneous", "all"], default="induced",
                         help="Which SDs feed the metrics: induced, spontaneous, or all.")
+    parser.add_argument("--alpha", type=float, default=0.05, help="Significance level for the power analysis.")
+    parser.add_argument("--power-targets", type=float, nargs="+", default=[0.8],
+                        help="Target power level(s) to solve N for, e.g. --power-targets 0.8 0.9")
+    parser.add_argument("--max-n", type=int, default=100,
+                        help="Upper bound on N pairs when solving for required sample size.")
     return parser.parse_args()
 
 
@@ -120,8 +137,9 @@ def find_files(data_dir):
 
 
 def run_one(events_path, intervals_path, name, species, args):
-    """Run the analysis for one events file. Returns (sheet, figs) held in memory:
-    sheet = (filename, dataframe), figs = [(filename, figure), ...]."""
+    """Run the analysis for one events file. Returns (sheet, figs, power) held in memory:
+    sheet = (filename, dataframe), figs = [(filename, figure), ...],
+    power = (csv_filename, dataframe, png_filename, figure) or None if it failed."""
     events, _, summary = build_summary(
         str(events_path), str(intervals_path), args.post_light_window, args.sd_filter
     )
@@ -154,7 +172,34 @@ def run_one(events_path, intervals_path, name, species, args):
         fig.tight_layout()
         figs.append((f"{species}_{name}_{suffix}.png", fig))
 
-    return sheet, figs
+    # Power analysis (same pipeline as power_analysis.py, on this same summary)
+    power = None
+    try:
+        primary_target = args.power_targets[0]
+        all_results = {}
+        for value_column, label in POWER_METRICS:
+            if value_column not in summary.columns:
+                continue
+            all_results[label] = analyze_metric(
+                summary, reference, treatments, value_column,
+                args.alpha, args.power_targets, args.max_n
+            )
+
+        print_report(all_results, args.alpha, args.power_targets)
+
+        display_df = build_display_table(all_results, primary_target, args.max_n)
+        plot_results_table(
+            display_df,
+            "Power Analysis \u2014 Light-Activation-Normalized SD Metrics",
+            args.alpha, primary_target
+        )
+        power_fig = plt.gcf()  # plot_results_table doesn't return its figure
+        power_csv = display_df.drop(columns=["_p_raw", "_n_more_raw"])
+        power = (f"{species}_{name}_power.csv", power_csv, f"{species}_{name}_power.png", power_fig)
+    except Exception as e:
+        print(f"WARNING: power analysis failed for {name}: {e}")
+
+    return sheet, figs, power
 
 
 def main():
@@ -178,16 +223,18 @@ def main():
     print(f"Events files   : {', '.join(p.name for p in events_files)}")
 
     # ---- Run every events file (results held in memory) ----
-    sheets, figs, failed = [], [], []
+    sheets, figs, powers, failed = [], [], [], []
     for events_path in events_files:
         name = short_name(events_path)
         print("\n" + "#" * 70)
         print(f"# {species}_{name}  ({events_path.name})")
         print("#" * 70)
         try:
-            sheet, file_figs = run_one(events_path, intervals_path, name, species, args)
+            sheet, file_figs, power = run_one(events_path, intervals_path, name, species, args)
             sheets.append(sheet)
             figs.extend(file_figs)
+            if power:
+                powers.append(power)
         except Exception as e:
             print(f"ERROR processing {events_path.name}: {e}")
             failed.append((events_path.name, str(e)))
@@ -206,19 +253,26 @@ def main():
     if out_dir:
         figs_dir = out_dir / "figs"
         csvs_dir = out_dir / "csvs"
+        power_dir = out_dir / "power"
         figs_dir.mkdir(parents=True, exist_ok=True)
         csvs_dir.mkdir(parents=True, exist_ok=True)
+        power_dir.mkdir(parents=True, exist_ok=True)
 
         for filename, df in sheets:
             df.to_csv(csvs_dir / filename, index=False, float_format="%.8g")
         for filename, fig in figs:
             fig.savefig(figs_dir / filename, dpi=300)
+        for csv_name, df, png_name, fig in powers:
+            df.to_csv(power_dir / csv_name, index=False)
+            fig.savefig(power_dir / png_name, dpi=300, bbox_inches="tight")
 
         print(f"Output: {out_dir}")
     else:
         print("Nothing saved.")
 
     for _, fig in figs:
+        plt.close(fig)
+    for _, _, _, fig in powers:
         plt.close(fig)
 
     if failed:
